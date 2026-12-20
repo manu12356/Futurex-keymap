@@ -10,8 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip project
-        run: unzip -q keymapper.zip -d project
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -20,11 +18,10 @@ jobs:
         with:
           gradle-version: 8.9
       - name: Build APK
-        working-directory: project
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Publish APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp project/app/build/outputs/apk/debug/app-debug.apk Controller-Keymapper.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Controller-Keymapper.apk
           gh release create "v${{ github.run_number }}" Controller-Keymapper.apk --title "Build ${{ github.run_number }}" --notes "Debug APK"

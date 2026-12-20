@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Controller Keymapper</string>
+    <string name="service_description">Reads your game controller buttons and turns them into screen taps and swipes. Draws the layout menu and backpack on top of your game.</string>
+</resources>
