@@ -14,13 +14,18 @@ class UiState(
     val menuIndex: Int,
     val paused: Boolean,
     val cx: Double,
-    val cy: Double
+    val cy: Double,
+    val mouse: Boolean,
+    val capture: Boolean
 )
 
 interface Output {
     fun tap(x: Double, y: Double, ms: Long)
     fun swipe(x1: Double, y1: Double, x2: Double, y2: Double, ms: Long)
     fun global(what: String)
+    fun touchDown(id: String, x: Double, y: Double)
+    fun touchMove(id: String, x: Double, y: Double)
+    fun touchUp(id: String)
 }
 
 interface Ui {
@@ -28,11 +33,12 @@ interface Ui {
 }
 
 /**
- * Same ideas as the Windows version:
- *  NORMAL  buttons follow the profile bindings (each becomes a screen tap/swipe)
- *  HOME    tap Home: virtual mouse + backpack layout
+ *  NORMAL  game is running: buttons are held taps, left stick = on-screen
+ *          move stick, right stick = aim (camera swipe)
+ *  HOME    tap Home: backpack layout (game paused)
  *  MENU    Home + A: layout menu (LB/RB move, A choose, B close)
- * The game is paused whenever an overlay is open (profile "pause").
+ *  Home + X switches the virtual mouse on or off (right stick moves it,
+ *  RT = tap, LT = long press). It works in every mode.
  */
 class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
     var profile: JSONObject = profile
@@ -49,6 +55,12 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
     private var menuIndex = 0
     private var cx = 0.5
     private var cy = 0.5
+    private var mouseOn = false
+
+    private var joyDown = false
+    private var camDown = false
+    private var camX = 0.0
+    private var camY = 0.0
 
     private var homeDown = false
     private var homeTime = 0L
@@ -70,10 +82,12 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
 
     // ---------------------------------------------------------------- setup
     fun setProfile(p: JSONObject) {
+        releaseTouches()
         profile = p
         layout = Store.layout(p, p.optString("default_layout"))
         mode = NORMAL
         sel = 0
+        mouseOn = false
         homeDown = false
         chordHome = false
         combo.clear()
@@ -86,11 +100,15 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
 
     private fun settings() = profile.getJSONObject("settings")
 
+    private fun wantCapture(): Boolean =
+        mode == HOME || mouseOn || (mode == NORMAL && settings().optBoolean("stick_capture", true))
+
     private fun refresh() {
         ui.setState(
             UiState(
                 mode, layout, sel,
-                Store.layoutNames(profile), menuIndex, paused, cx, cy
+                Store.layoutNames(profile), menuIndex, paused, cx, cy,
+                mouseOn, wantCapture()
             )
         )
     }
@@ -116,12 +134,36 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
 
     private fun setMode(m: String) {
         if (m != mode) {
+            releaseTouches()
             mode = m
-            if (m == HOME) {
-                cx = 0.5
-                cy = 0.5
-            }
             applyPause()
+        }
+        refresh()
+    }
+
+    /** Lift every finger the engine is holding on the screen. */
+    private fun releaseTouches() {
+        if (joyDown) {
+            out.touchUp("L")
+            joyDown = false
+        }
+        if (camDown) {
+            out.touchUp("R")
+            camDown = false
+        }
+        for (n in consumed) out.touchUp("B$n")
+        consumed.clear()
+    }
+
+    private fun toggleMouse() {
+        mouseOn = !mouseOn
+        if (mouseOn) {
+            cx = 0.5
+            cy = 0.5
+        }
+        if (camDown) {
+            out.touchUp("R")
+            camDown = false
         }
         refresh()
     }
@@ -176,7 +218,13 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
             return true
         }
 
-        if (!isDown) return consumed.remove(name)
+        if (!isDown) {
+            if (consumed.remove(name)) {
+                out.touchUp("B$name")
+                return true
+            }
+            return false
+        }
 
         if (homeDown) {
             homeUsed = true
@@ -184,6 +232,14 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
             homeButton(name, now)
             return true
         }
+
+        // virtual mouse clicks
+        if (mouseOn && mode != MENU && (name == "RT" || name == "LT")) {
+            consumed.add(name)
+            out.tap(cx, cy, if (name == "RT") 60L else 700L)
+            return true
+        }
+
         return when (mode) {
             HOME -> {
                 consumed.add(name)
@@ -197,12 +253,19 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
             }
             else -> {
                 val a = profile.getJSONObject("bindings").optJSONObject(name)
-                if (a == null || a.optString("type", "none") == "none") {
-                    false                      // not mapped: the game sees it
-                } else {
-                    consumed.add(name)
-                    runAction(a)
-                    true
+                val type = a?.optString("type", "none") ?: "none"
+                when (type) {
+                    "none" -> false                  // not mapped: the game sees it
+                    "tap" -> {
+                        consumed.add(name)
+                        out.touchDown("B$name", a!!.optDouble("x"), a.optDouble("y"))   // held while pressed
+                        true
+                    }
+                    else -> {
+                        consumed.add(name)
+                        runAction(a!!)
+                        true
+                    }
                 }
             }
         }
@@ -257,14 +320,16 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
         if (hasComboStarting(b)) comboDeadline = now + COMBO_WAIT else resolvePending()
     }
 
-    /** A single button after Home: Home + A opens the layout menu. */
+    /** A single button after Home: A = layout menu, X = virtual mouse on/off. */
     private fun resolvePending() {
-        val single = combo.size == 1 && combo[0] == "A"
+        val one = if (combo.size == 1) combo[0] else ""
         combo.clear()
         comboDeadline = 0
-        if (single) {
+        if (one == "A") {
             menuIndex = Store.layoutNames(profile).indexOf(layout.getString("name")).coerceAtLeast(0)
             setMode(MENU)
+        } else if (one == "X") {
+            toggleMouse()
         }
     }
 
@@ -286,16 +351,70 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
                 setMode(NORMAL)
                 return
             }
-            "RT" -> out.tap(cx, cy, 60)      // virtual mouse: click
-            "LT" -> out.tap(cx, cy, 700)     // virtual mouse: long press
         }
         refresh()
     }
 
-    /** Right stick -> virtual mouse (only while the backpack is open). */
-    fun onStick(rx: Double, ry: Double) {
-        if (mode != HOME) return
+    // ---------------------------------------------------------------- sticks
+    /** Called about 60 times a second while the stick-reading window has focus. */
+    fun onSticks(lx: Double, ly: Double, rx: Double, ry: Double) {
+        if (mode == MENU) return
         val dz = settings().optDouble("deadzone", 0.2)
+        val game = mode == NORMAL && settings().optBoolean("stick_capture", true)
+        if (game) moveStick(lx, ly, dz)
+        if (mouseOn) {
+            moveCursor(rx, ry, dz)
+        } else if (game) {
+            aimStick(rx, ry, dz)
+        }
+    }
+
+    private fun moveStick(x: Double, y: Double, dz: Double) {
+        val j = settings().optJSONObject("joystick") ?: return
+        val jx = j.optDouble("x", 0.15)
+        val jy = j.optDouble("y", 0.72)
+        val jr = j.optDouble("r", 0.12)
+        if (Math.hypot(x, y) > dz) {
+            val ratio = screenH / screenW
+            if (!joyDown) {
+                out.touchDown("L", jx, jy)
+                joyDown = true
+            }
+            out.touchMove("L", jx + x * jr * ratio, jy + y * jr)
+        } else if (joyDown) {
+            out.touchUp("L")
+            joyDown = false
+        }
+    }
+
+    private fun aimStick(x: Double, y: Double, dz: Double) {
+        val c = settings().optJSONObject("camera") ?: return
+        val cx0 = c.optDouble("x", 0.7)
+        val cy0 = c.optDouble("y", 0.4)
+        val cr = c.optDouble("r", 0.18)
+        val speed = c.optDouble("speed", 14.0)
+        if (Math.hypot(x, y) > dz) {
+            if (!camDown) {
+                camX = cx0
+                camY = cy0
+                out.touchDown("R", camX, camY)
+                camDown = true
+            }
+            camX += x * Math.abs(x) * speed / screenW
+            camY += y * Math.abs(y) * speed / screenH
+            if (Math.abs(camX - cx0) > cr * screenH / screenW || Math.abs(camY - cy0) > cr) {
+                out.touchUp("R")          // reached the edge: lift and start again
+                camDown = false
+            } else {
+                out.touchMove("R", camX, camY)
+            }
+        } else if (camDown) {
+            out.touchUp("R")
+            camDown = false
+        }
+    }
+
+    private fun moveCursor(rx: Double, ry: Double, dz: Double) {
         val speed = settings().optDouble("cursor_speed", 18.0)
         var dx = 0.0
         var dy = 0.0
@@ -328,6 +447,7 @@ class Engine(profile: JSONObject, private val out: Output, private val ui: Ui) {
     }
 
     fun shutdown() {
+        releaseTouches()
         if (paused) {
             mode = NORMAL
             applyPause()

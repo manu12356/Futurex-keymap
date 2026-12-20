@@ -46,9 +46,12 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val s = state ?: return
-        if (s.mode == NORMAL) return
         val w = width.toFloat()
         val h = height.toFloat()
+        if (s.mode == NORMAL) {
+            if (s.mouse) drawCursor(c, s, w, h)
+            return
+        }
 
         if (s.mode == MENU) {
             val items = s.menuItems
@@ -81,7 +84,7 @@ class OverlayView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(RectF(x0 - 20 * d, y0 - 50 * d, x0 + gw + 20 * d, y0 + gh + 20 * d), 14 * d, 14 * d, fill)
                 text.color = ORANGE
                 text.textSize = 13 * d
-                c.drawText(lay.getString("name").uppercase() + "   LB/RB move   A use   B close   Home+A layouts", w / 2, y0 - 22 * d, text)
+                c.drawText(lay.getString("name").uppercase() + "   LB/RB move   A use   B close   Home+A layouts   Home+X mouse", w / 2, y0 - 22 * d, text)
                 val boxes = lay.getJSONObject("boxes")
                 for (r in 0 until rows) for (col in 0 until cols) {
                     val x = x0 + col * (size + gap)
@@ -90,25 +93,28 @@ class OverlayView(ctx: Context) : View(ctx) {
                     box(c, RectF(x, y, x + size, y + size), r * cols + col == s.selected, b?.optString("label"), 12 * d)
                 }
             }
-            // virtual mouse
-            val px = (s.cx * w).toFloat()
-            val py = (s.cy * h).toFloat()
-            fill.color = ORANGE
-            c.drawCircle(px, py, 9 * d, fill)
-            line.color = Color.WHITE
-            line.strokeWidth = 2 * d
-            c.drawCircle(px, py, 14 * d, line)
         }
+        if (s.mouse) drawCursor(c, s, w, h)
         if (s.paused) {
             text.color = ORANGE
             text.textSize = 16 * d
             c.drawText("GAME PAUSED", w / 2, 28 * d, text)
         }
     }
+
+    private fun drawCursor(c: Canvas, s: UiState, w: Float, h: Float) {
+        val px = (s.cx * w).toFloat()
+        val py = (s.cy * h).toFloat()
+        fill.color = ORANGE
+        c.drawCircle(px, py, 9 * d, fill)
+        line.color = Color.WHITE
+        line.strokeWidth = 2 * d
+        c.drawCircle(px, py, 14 * d, line)
+    }
 }
 
 /** 1x1 window that takes focus so we can read the controller's sticks. */
-class FocusView(ctx: Context, private val onAxes: (Double, Double) -> Unit) : View(ctx) {
+class FocusView(ctx: Context, private val onAxes: (Double, Double, Double, Double) -> Unit) : View(ctx) {
     init {
         isFocusable = true
         isFocusableInTouchMode = true
@@ -116,28 +122,34 @@ class FocusView(ctx: Context, private val onAxes: (Double, Double) -> Unit) : Vi
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         if ((e.source and InputDevice.SOURCE_JOYSTICK) != 0 && e.action == MotionEvent.ACTION_MOVE) {
+            val lx = e.getAxisValue(MotionEvent.AXIS_X)
+            val ly = e.getAxisValue(MotionEvent.AXIS_Y)
             val z = e.getAxisValue(MotionEvent.AXIS_Z)
             val rx = e.getAxisValue(MotionEvent.AXIS_RX)
             val rz = e.getAxisValue(MotionEvent.AXIS_RZ)
             val ry = e.getAxisValue(MotionEvent.AXIS_RY)
             val x = if (Math.abs(z) > Math.abs(rx)) z else rx     // right stick, depends on pad
             val y = if (Math.abs(rz) > Math.abs(ry)) rz else ry
-            onAxes(x.toDouble(), y.toDouble())
+            onAxes(lx.toDouble(), ly.toDouble(), x.toDouble(), y.toDouble())
             return true
         }
         return super.onGenericMotionEvent(e)
     }
 }
 
-class OverlayManager(private val ctx: Context, private val onStick: (Double, Double) -> Unit) : Ui {
+class OverlayManager(private val ctx: Context, private val onSticks: (Double, Double, Double, Double) -> Unit) : Ui {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
-    private var sx = 0.0
-    private var sy = 0.0
+    private var slx = 0.0
+    private var sly = 0.0
+    private var srx = 0.0
+    private var sry = 0.0
     private val view = OverlayView(ctx)
-    private val focus = FocusView(ctx) { x, y ->
-        sx = x
-        sy = y
+    private val focus = FocusView(ctx) { a, b, c, d ->
+        slx = a
+        sly = b
+        srx = c
+        sry = d
     }
     private var focusShown = false
     private var looping = false
@@ -159,7 +171,7 @@ class OverlayManager(private val ctx: Context, private val onStick: (Double, Dou
     private val loop = object : Runnable {
         override fun run() {
             if (!looping) return
-            onStick(sx, sy)
+            onSticks(slx, sly, srx, sry)
             handler.postDelayed(this, 16)
         }
     }
@@ -167,7 +179,7 @@ class OverlayManager(private val ctx: Context, private val onStick: (Double, Dou
     override fun setState(s: UiState) {
         view.state = s
         view.invalidate()
-        if (s.mode == HOME) showFocus() else hideFocus()
+        if (s.capture) showFocus() else hideFocus()
     }
 
     private fun showFocus() {
@@ -186,16 +198,23 @@ class OverlayManager(private val ctx: Context, private val onStick: (Double, Dou
             focus.post { focus.requestFocus() }
         } catch (e: Exception) {
         }
-        sx = 0.0
-        sy = 0.0
-        looping = true
-        handler.post(loop)
+        slx = 0.0
+        sly = 0.0
+        srx = 0.0
+        sry = 0.0
+        if (!looping) {
+            looping = true
+            handler.removeCallbacks(loop)
+            handler.post(loop)
+        }
     }
 
     private fun hideFocus() {
         looping = false
-        sx = 0.0
-        sy = 0.0
+        slx = 0.0
+        sly = 0.0
+        srx = 0.0
+        sry = 0.0
         if (!focusShown) return
         try {
             wm.removeView(focus)

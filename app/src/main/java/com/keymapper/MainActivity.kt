@@ -252,14 +252,15 @@ class MainActivity : Activity() {
             label(
                 "\nHow it works\n" +
                         "- Connect your controller by Bluetooth or USB, then open your game.\n" +
-                        "- Buttons become taps on the screen. Set each position in the Buttons and Layouts tabs by touching the screen-shaped box.\n" +
-                        "- Tap Home: virtual mouse (right stick), backpack layout. LB/RB move, A use, B close. RT = tap, LT = long press.\n" +
+                        "- Buttons become taps on the screen (held while you hold the button). Set each position in the Buttons tab.\n" +
+                        "- Left stick moves your on-screen move stick. Right stick aims (camera swipe). Set both places in Settings.\n" +
+                        "- Tap Home: backpack layout. LB/RB move, A use, B close. The game pauses.\n" +
                         "- Home + A: orange layout menu (LB/RB, A choose, B close).\n" +
-                        "- Hold Home, then two buttons: your combos.\n" +
-                        "- The game pauses while a layout or the menu is open (see Settings).\n\n" +
+                        "- Home + X: virtual mouse on or off. Right stick moves it, RT = tap, LT = long press.\n" +
+                        "- Hold Home, then two buttons: your combos.\n\n" +
                         "Android limits\n" +
-                        "- Android 10 cannot send keyboard keys or a real mouse, so everything is a screen tap or swipe.\n" +
-                        "- Sticks only work while the backpack is open (virtual mouse). Moving and aiming in the game itself needs the game's own controller support.\n" +
+                        "- Android 10 cannot send keyboard keys or a real mouse, so everything is a screen touch.\n" +
+                        "- To read the sticks, the app keeps a tiny invisible window in front. A few games may pause or mute when they see this. Turn 'Use sticks' off in Settings if that happens.\n" +
                         "- If your controller's Home button is taken by Android, turn on 'BACK + START = Home' in Settings."
             )
         )
@@ -632,6 +633,25 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------- Settings
+    /** Adds "name: value" and a slider to the page. progress = value - min. */
+    private fun seek(name: String, min: Int, max: Int, value: Int, unit: String): SeekBar {
+        val l = label("$name: $value$unit")
+        val sb = SeekBar(this)
+        sb.max = max - min
+        sb.progress = (value - min).coerceIn(0, max - min)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: SeekBar?, v: Int, fromUser: Boolean) {
+                l.text = "$name: ${v + min}$unit"
+            }
+
+            override fun onStartTrackingTouch(b: SeekBar?) {}
+            override fun onStopTrackingTouch(b: SeekBar?) {}
+        })
+        content.addView(l)
+        content.addView(sb)
+        return sb
+    }
+
     private fun settingsTab() {
         val s = profile.getJSONObject("settings")
         val p = profile.getJSONObject("pause")
@@ -657,6 +677,24 @@ class MainActivity : Activity() {
         fb.isChecked = s.optBoolean("home_fallback", false)
         content.addView(fb)
 
+        val sc = CheckBox(this)
+        sc.text = "Use sticks: left = move, right = aim"
+        sc.setTextColor(Color.WHITE)
+        sc.isChecked = s.optBoolean("stick_capture", true)
+        content.addView(sc)
+
+        val joy = s.getJSONObject("joystick")
+        val cam = s.getJSONObject("camera")
+        content.addView(label("Where is your game's on-screen MOVE stick? (touch its center)", 14f, ORANGE))
+        val joyPick = PosPicker(this, joy.optDouble("x", 0.15), joy.optDouble("y", 0.72))
+        content.addView(joyPick)
+        val joyR = seek("Move stick reach", 3, 30, (joy.optDouble("r", 0.12) * 100).toInt(), "%")
+        content.addView(label("Where should AIM swipes start? (middle of the camera area)", 14f, ORANGE))
+        val camPick = PosPicker(this, cam.optDouble("x", 0.7), cam.optDouble("y", 0.4))
+        content.addView(camPick)
+        val camR = seek("Aim area size", 5, 40, (cam.optDouble("r", 0.18) * 100).toInt(), "%")
+        val camSpeed = seek("Aim speed", 4, 40, cam.optInt("speed", 14), "")
+
         content.addView(label("Pause the game when"))
         val whenSp = spinner(listOf("overlay", "menu", "never"), p.optString("when", "overlay"), {})
         content.addView(whenSp)
@@ -676,6 +714,10 @@ class MainActivity : Activity() {
         content.addView(button("Save settings", true) {
             s.put("cursor_speed", speed.progress + 2)
             s.put("home_fallback", fb.isChecked)
+            s.put("stick_capture", sc.isChecked)
+            joy.put("x", joyPick.px).put("y", joyPick.py).put("r", joyR.progress / 100.0 + 0.03)
+            cam.put("x", camPick.px).put("y", camPick.py)
+                .put("r", camR.progress / 100.0 + 0.05).put("speed", camSpeed.progress + 4)
             p.put("when", whenSp.selectedItem as String)
             p.put("mode", modeSp.selectedItem as String)
             p.put("x", pick.px)

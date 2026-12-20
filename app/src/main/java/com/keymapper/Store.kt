@@ -146,6 +146,9 @@ object Store {
                     .put("cursor_speed", 18)
                     .put("deadzone", 0.2)
                     .put("home_fallback", false)
+                    .put("stick_capture", true)   // left stick = move, right stick = aim
+                    .put("joystick", JSONObject().put("x", 0.15).put("y", 0.72).put("r", 0.12))
+                    .put("camera", JSONObject().put("x", 0.70).put("y", 0.40).put("r", 0.18).put("speed", 14))
             )
             .put(
                 "pause", JSONObject()

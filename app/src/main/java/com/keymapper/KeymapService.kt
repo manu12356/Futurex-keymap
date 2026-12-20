@@ -1,8 +1,6 @@
 package com.keymapper
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,12 +44,13 @@ class KeymapService : AccessibilityService(), Output {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: Engine? = null
     private var overlay: OverlayManager? = null
+    private val composer = TouchComposer(this) { screen() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Store.init(this)
-        overlay = OverlayManager(this) { x, y -> engine?.onStick(x, y) }
+        overlay = OverlayManager(this) { lx, ly, rx, ry -> engine?.onSticks(lx, ly, rx, ry) }
         reloadProfile()
     }
 
@@ -95,27 +94,14 @@ class KeymapService : AccessibilityService(), Output {
     }
 
     // ------------------------------------------------------------- Output
-    private fun gesture(p: Path, ms: Long) {
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0, ms.coerceAtLeast(1)))
-            .build()
-        dispatchGesture(g, null, null)
-    }
+    override fun tap(x: Double, y: Double, ms: Long) = composer.tap(x, y, ms)
 
-    override fun tap(x: Double, y: Double, ms: Long) {
-        val s = screen()
-        val p = Path()
-        p.moveTo((x * s.first).toFloat(), (y * s.second).toFloat())
-        gesture(p, ms)
-    }
+    override fun swipe(x1: Double, y1: Double, x2: Double, y2: Double, ms: Long) =
+        composer.swipe(x1, y1, x2, y2, ms)
 
-    override fun swipe(x1: Double, y1: Double, x2: Double, y2: Double, ms: Long) {
-        val s = screen()
-        val p = Path()
-        p.moveTo((x1 * s.first).toFloat(), (y1 * s.second).toFloat())
-        p.lineTo((x2 * s.first).toFloat(), (y2 * s.second).toFloat())
-        gesture(p, ms)
-    }
+    override fun touchDown(id: String, x: Double, y: Double) = composer.down(id, x, y)
+    override fun touchMove(id: String, x: Double, y: Double) = composer.move(id, x, y)
+    override fun touchUp(id: String) = composer.up(id)
 
     override fun global(what: String) {
         performGlobalAction(
@@ -132,6 +118,7 @@ class KeymapService : AccessibilityService(), Output {
 
     override fun onDestroy() {
         engine?.shutdown()
+        composer.releaseAll()
         overlay?.destroy()
         instance = null
         super.onDestroy()
