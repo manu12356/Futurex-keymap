@@ -34,6 +34,32 @@ class FloatingBall(private val ctx: Context, private val host: Host) {
     private var ballView: BallView? = null
     private var ballLp: WindowManager.LayoutParams? = null
     private var panel: Panel? = null
+    private var land = false
+
+    private fun screenW(): Int = ctx.resources.displayMetrics.widthPixels
+    private fun screenH(): Int = ctx.resources.displayMetrics.heightPixels
+
+    /** Keep the ball on screen after the phone turns (portrait and landscape have separate spots). */
+    fun sync() {
+        val v = ballView ?: return
+        val lp = ballLp ?: return
+        val nl = screenW() > screenH()
+        val ox = lp.x
+        val oy = lp.y
+        if (nl != land) {
+            land = nl
+            lp.x = Store.ballX(nl)
+            lp.y = Store.ballY(nl)
+        }
+        lp.x = lp.x.coerceIn(0, Math.max(0, screenW() - size))
+        lp.y = lp.y.coerceIn(0, Math.max(0, screenH() - size))
+        if (lp.x != ox || lp.y != oy) {
+            try {
+                wm.updateViewLayout(v, lp)
+            } catch (e: Exception) {
+            }
+        }
+    }
 
     private inner class BallView(c: Context) : View(c) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -77,8 +103,9 @@ class FloatingBall(private val ctx: Context, private val host: Host) {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = Store.ballX
-        lp.y = Store.ballY
+        land = screenW() > screenH()
+        lp.x = Store.ballX(land).coerceIn(0, Math.max(0, screenW() - size))
+        lp.y = Store.ballY(land).coerceIn(0, Math.max(0, screenH() - size))
         var startX = 0f
         var startY = 0f
         var baseX = 0
@@ -108,8 +135,7 @@ class FloatingBall(private val ctx: Context, private val host: Host) {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (dragging) {
-                        Store.ballX = lp.x
-                        Store.ballY = lp.y
+                        Store.setBall(land, lp.x, lp.y)
                     } else if (panel != null) {
                         closePanel()
                     } else {

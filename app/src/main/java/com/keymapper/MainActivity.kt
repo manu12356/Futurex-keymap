@@ -175,6 +175,10 @@ class MainActivity : Activity() {
             Store.ball = it
             KeymapService.instance?.reloadSettings()
         })
+        content.addView(check("Show the ball on the home screen too", Store.ballAlways) {
+            Store.ballAlways = it
+            KeymapService.instance?.reloadSettings()
+        })
         content.addView(label("\nQuick start", 16f, ORANGE))
         content.addView(
             label(

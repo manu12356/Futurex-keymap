@@ -86,11 +86,16 @@ object Store {
         get() = prefs.getBoolean("pause_on_menu", true)
         set(v) = prefs.edit().putBoolean("pause_on_menu", v).apply()
 
-    var ballX: Int
-        get() = prefs.getInt("ball_x", 0)
-        set(v) = prefs.edit().putInt("ball_x", v).apply()
+    /** Show the ball everywhere, including the home screen. */
+    var ballAlways: Boolean
+        get() = prefs.getBoolean("ball_always", false)
+        set(v) = prefs.edit().putBoolean("ball_always", v).apply()
 
-    var ballY: Int
-        get() = prefs.getInt("ball_y", 300)
-        set(v) = prefs.edit().putInt("ball_y", v).apply()
+    // the ball keeps one position for portrait and one for landscape
+    fun ballX(land: Boolean): Int = prefs.getInt(if (land) "ball_x_l" else "ball_x_p", 0)
+    fun ballY(land: Boolean): Int = prefs.getInt(if (land) "ball_y_l" else "ball_y_p", 200)
+    fun setBall(land: Boolean, x: Int, y: Int) {
+        prefs.edit().putInt(if (land) "ball_x_l" else "ball_x_p", x)
+            .putInt(if (land) "ball_y_l" else "ball_y_p", y).apply()
+    }
 }

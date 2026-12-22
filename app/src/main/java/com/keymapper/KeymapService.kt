@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.InputDevice
@@ -73,7 +74,8 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
     }
 
     private fun updateBallVisible() {
-        ball?.setVisible(Store.ball && fgAllowed && !editing)
+        ball?.setVisible(Store.ball && (fgAllowed || Store.ballAlways) && !editing)
+        ball?.sync()
     }
 
     override fun onServiceConnected() {
@@ -160,6 +162,11 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
     }
 
     override fun onInterrupt() {}
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ball?.sync()
+    }
 
     // ------------------------------------------------------ controller
     override fun onKeyEvent(event: KeyEvent): Boolean {
