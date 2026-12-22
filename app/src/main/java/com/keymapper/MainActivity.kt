@@ -267,20 +267,61 @@ class MainActivity : Activity() {
         val dz = seek("Stick deadzone (stops drift)", 5, 50, Store.deadzone, "%")
         val cs = seek("Virtual mouse speed", 4, 60, Store.cursorSpeed, "")
         val aim = seek("Aim speed (right stick camera)", 4, 40, Store.aimSpeed, "")
-        val r3 = check("R3 (press right stick) turns the virtual mouse on and off", Store.hotkeyR3) { }
         val pause = check("Tap the game's Pause node when the layout menu opens", Store.pauseOnMenu) { }
-        content.addView(r3)
         content.addView(pause)
-        content.addView(label("Other ways to toggle the mouse: BACK + START together, or Home + X."))
+        content.addView(label("Virtual mouse hotkey", 14f, ORANGE))
+        content.addView(button("Now: " + hotkeyText(Store.mouseHotkey) + "   (tap to change)") { hotkeyDialog() })
+        content.addView(label("Tip: Home + another button is the safest, because Home is never sent to your game. With two ordinary buttons, the first one pressed still reaches the game."))
         content.addView(button("Save settings", true) {
             Store.deadzone = dz.progress + 5
             Store.cursorSpeed = cs.progress + 4
             Store.aimSpeed = aim.progress + 4
-            Store.hotkeyR3 = r3.isChecked
             Store.pauseOnMenu = pause.isChecked
             KeymapService.instance?.reloadSettings()
             toast("Saved")
         })
+    }
+
+    private fun hotkeyText(spec: String): String = spec.replace("HOME", "Home").replace("+", " + ")
+
+    private fun spinnerOf(items: List<String>, selected: String): android.widget.Spinner {
+        val sp = android.widget.Spinner(this)
+        val ad = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_item, items)
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        sp.adapter = ad
+        val i = items.indexOf(selected)
+        if (i >= 0) sp.setSelection(i)
+        return sp
+    }
+
+    /** Pick "hold" + "press": hold nothing / Home / a button, then press a button. */
+    private fun hotkeyDialog() {
+        val cur = Store.mouseHotkey.split("+")
+        val firstItems = listOf("(nothing)", "HOME", "BACK", "START", "L3", "R3", "LB", "RB", "LT", "RT", "X", "Y", "B")
+        val secondItems = listOf("R3", "L3", "START", "BACK", "LB", "RB", "LT", "RT", "X", "Y", "B", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT")
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val f = spinnerOf(firstItems, if (cur.size == 2) cur[0] else "(nothing)")
+        val s = spinnerOf(secondItems, if (cur.size == 2) cur[1] else cur[0])
+        box.addView(label("Hold this first (or nothing):"))
+        box.addView(f)
+        box.addView(label("Then press:"))
+        box.addView(s)
+        AlertDialog.Builder(this).setTitle("Virtual mouse hotkey").setView(box)
+            .setPositiveButton("OK") { _, _ ->
+                val a = f.selectedItem as String
+                val b = s.selectedItem as String
+                if (a == b) {
+                    toast("Pick two different buttons")
+                } else {
+                    Store.mouseHotkey = if (a == "(nothing)") b else "$a+$b"
+                    KeymapService.instance?.reloadSettings()
+                    toast("Hotkey: " + hotkeyText(Store.mouseHotkey))
+                    show()
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     // ----------------------------------------------------------------- Help
@@ -291,7 +332,7 @@ class MainActivity : Activity() {
                         "- Each controller button holds a touch on its node while you hold the button.\n" +
                         "- Left stick = on-screen move stick (L-Stick node). Right stick = aim (R-Stick node: a camera swipe area). D-Pad node = move stick driven by the D-pad.\n" +
                         "- Home: orange layout menu. LB/RB move, A choose, B close. Home + A also opens it.\n" +
-                        "- Virtual mouse: Home + X, R3, or BACK + START. Either stick moves the 🖕 cursor (its fingertip is the touch point). RT or A touches and holds, so you can drag and scroll.\n" +
+                        "- Virtual mouse: turn it on and off with your own hotkey (Settings > Virtual mouse hotkey, default R3), or from the ball menu. Either stick moves the 🖕 cursor (its fingertip is the touch point). RT or A touches and holds, so you can drag and scroll.\n" +
                         "- Pause node: put it on your game's pause button. It is tapped when the layout menu opens and closes.\n\n" +
                         "Layouts\n" +
                         "A profile belongs to one game and can hold many layouts, for example Shooting, Driving, Building. Create them in the editor with + Layout. Rename them in the Profiles tab.\n\n" +

@@ -30,7 +30,7 @@ interface Ui {
  * Play mode      buttons hold a touch at their node, L-Stick/D-Pad drive an
  *                on-screen move stick, R-Stick drags the aim area.
  * Menu           (Home, or Home + A): orange layout list, LB/RB move, A choose, B close.
- * Virtual mouse  (Home + X, R3, or BACK + START): either stick moves the cursor,
+ * Virtual mouse  (hotkey chosen in Settings): either stick moves the cursor,
  *                RT or A touch and hold (drag / scroll).
  */
 class Engine(private val out: Output, private val ui: Ui) {
@@ -44,7 +44,8 @@ class Engine(private val out: Output, private val ui: Ui) {
     private var deadzone = 0.2
     private var cursorSpeed = 18.0
     private var aimSpeed = 14.0
-    private var hotkeyR3 = true
+    private var mouseFirst = ""      // "" = single button, "HOME" = hold Home, else a button held first
+    private var mouseSecond = "R3"
     private var pauseOnMenu = true
 
     // current layout, looked up once
@@ -81,7 +82,14 @@ class Engine(private val out: Output, private val ui: Ui) {
         deadzone = Store.deadzone / 100.0
         cursorSpeed = Store.cursorSpeed.toDouble()
         aimSpeed = Store.aimSpeed.toDouble()
-        hotkeyR3 = Store.hotkeyR3
+        val parts = Store.mouseHotkey.split("+")
+        if (parts.size == 2) {
+            mouseFirst = parts[0]
+            mouseSecond = parts[1]
+        } else {
+            mouseFirst = ""
+            mouseSecond = parts[0]
+        }
         pauseOnMenu = Store.pauseOnMenu
         state.mapperOn = Store.enabled
         if (!state.mapperOn) releaseTouches()
@@ -243,8 +251,10 @@ class Engine(private val out: Output, private val ui: Ui) {
             return true
         }
 
-        // BACK + START together toggle the virtual mouse
-        if ((name == "START" && down.contains("BACK")) || (name == "BACK" && down.contains("START"))) {
+        // two ordinary buttons together (for example BACK + START) toggle the virtual mouse
+        if (mouseFirst.isNotEmpty() && mouseFirst != "HOME" &&
+            ((name == mouseSecond && down.contains(mouseFirst)) || (name == mouseFirst && down.contains(mouseSecond)))
+        ) {
             consumed.add(name)
             toggleMouse()
             return true
@@ -253,11 +263,12 @@ class Engine(private val out: Output, private val ui: Ui) {
         if (homeDown) {
             homeUsed = true
             consumed.add(name)
-            if (name == "X") toggleMouse() else if (name == "A") openMenu()
+            if (mouseFirst == "HOME" && name == mouseSecond) toggleMouse() else if (name == "A") openMenu()
             return true
         }
 
-        if (name == "R3" && hotkeyR3) {
+        // a single button (for example R3) toggles the virtual mouse
+        if (mouseFirst.isEmpty() && name == mouseSecond) {
             consumed.add(name)
             toggleMouse()
             return true

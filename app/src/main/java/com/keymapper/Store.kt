@@ -77,9 +77,10 @@ object Store {
         get() = prefs.getInt("aim_speed", 14)
         set(v) = prefs.edit().putInt("aim_speed", v).apply()
 
-    var hotkeyR3: Boolean
-        get() = prefs.getBoolean("hotkey_r3", true)
-        set(v) = prefs.edit().putBoolean("hotkey_r3", v).apply()
+    /** "R3" (one button), "BACK+START" (two buttons together) or "HOME+X" (hold Home, press X). */
+    var mouseHotkey: String
+        get() = prefs.getString("mouse_hotkey", "R3") ?: "R3"
+        set(v) = prefs.edit().putString("mouse_hotkey", v).apply()
 
     var pauseOnMenu: Boolean
         get() = prefs.getBoolean("pause_on_menu", true)
