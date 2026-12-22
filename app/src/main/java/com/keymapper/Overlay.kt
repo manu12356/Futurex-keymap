@@ -89,7 +89,7 @@ class FocusView(ctx: Context, private val onAxes: (Double, Double, Double, Doubl
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if ((e.source and InputDevice.SOURCE_JOYSTICK) != 0 && e.action == MotionEvent.ACTION_MOVE) {
+        if ((e.source and (InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_GAMEPAD)) != 0 && e.action == MotionEvent.ACTION_MOVE) {
             val lx = e.getAxisValue(MotionEvent.AXIS_X)
             val ly = e.getAxisValue(MotionEvent.AXIS_Y)
             val z = e.getAxisValue(MotionEvent.AXIS_Z)
@@ -122,6 +122,7 @@ class OverlayManager(ctx: Context, st: UiState, private val onSticks: (Double, D
     }
     private var focusShown = false
     private var looping = false
+    private var tick = 0
 
     init {
         val lp = WindowManager.LayoutParams(
@@ -141,6 +142,7 @@ class OverlayManager(ctx: Context, st: UiState, private val onSticks: (Double, D
     private val loop = object : Runnable {
         override fun run() {
             if (!looping) return
+            if (++tick % 30 == 0 && focusShown && !focus.hasFocus()) focus.requestFocus()
             onSticks(slx, sly, srx, sry)
             handler.postDelayed(this, 16)
         }

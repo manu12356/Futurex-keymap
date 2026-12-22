@@ -88,18 +88,26 @@ class EditorOverlay(private val ctx: Context, private val onDone: (Profile?) -> 
                 }
                 btns.add(b)
             }
-            add(1, "Cancel", 80 * d)
-            add(3, "\u2039", 38 * d)
-            x += 120 * d                 // room for the layout name
-            add(4, "\u203A", 38 * d)
-            add(5, "+ Layout", 86 * d)
-            add(6, "Del layout", 90 * d)
-            add(2, "Save", 84 * d, true)
+            add(1, "Exit", 70 * d)
+            add(2, "Save & Exit", 120 * d, true)
+            x = 8 * d
+            val row2 = 54 * d
+            fun add3(id: Int, label: String, bw: Float) {
+                val b = Btn(id, label)
+                b.rect.set(x, row2, x + bw, row2 + bh)
+                x += bw + 6 * d
+                btns.add(b)
+            }
+            add3(3, "\u2039", 38 * d)
+            x += 80 * d                  // room for the layout name
+            add3(4, "\u203A", 38 * d)
+            add3(5, "+ Layout", 76 * d)
+            add3(6, "Del", 56 * d)
 
             val s = sel
             if (s != null) {
                 var sx = 8 * d
-                val y = 54 * d
+                val y = 100 * d
                 fun add2(id: Int, label: String, bw: Float) {
                     val b = Btn(id, label)
                     b.rect.set(sx, y, sx + bw, y + bh)
@@ -167,13 +175,13 @@ class EditorOverlay(private val ctx: Context, private val onDone: (Profile?) -> 
             text.textSize = 14 * d
             val lay = layout()
             val nameX = btns.firstOrNull { it.id == 3 }?.rect?.right ?: 0f
-            c.drawText(lay.name, nameX + 60 * d, 8 * d + 24 * d, text)
+            c.drawText(lay.name, nameX + 43 * d, 54 * d + 24 * d, text)
             text.color = Color.WHITE
             text.textSize = 12 * d
             text.textAlign = Paint.Align.LEFT
             val hint = if (sel == null) "Editing: $appName.  Tap a key below to add it, then drag it onto the game's button."
             else "Selected: ${Keys.label(sel!!)}.  Drag it to the right place."
-            c.drawText(hint, 8 * d, 54 * d + 70 * d, text)
+            c.drawText(hint, 8 * d, 100 * d + 38 * d + 22 * d, text)
             text.textAlign = Paint.Align.CENTER
 
             // buttons

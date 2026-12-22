@@ -273,6 +273,9 @@ class MainActivity : Activity() {
         val aim = seek("Aim speed (right stick camera)", 4, 40, Store.aimSpeed, "")
         val pause = check("Tap the game's Pause node when the layout menu opens", Store.pauseOnMenu) { }
         content.addView(pause)
+        content.addView(label("Menu key (opens the layout menu, starts Home combos)", 14f, ORANGE))
+        content.addView(button("Now: " + menuKeyText(Store.menuKey) + "   (tap to change)") { menuKeyDialog() })
+        content.addView(label("If Home does nothing on your controller (Android often keeps it), pick Start or Back here. Wherever this app says Home, it means this key."))
         content.addView(label("Virtual mouse hotkey", 14f, ORANGE))
         content.addView(button("Now: " + hotkeyText(Store.mouseHotkey) + "   (tap to change)") { hotkeyDialog() })
         content.addView(label("Tip: Home + another button is the safest, because Home is never sent to your game. With two ordinary buttons, the first one pressed still reaches the game."))
@@ -284,6 +287,23 @@ class MainActivity : Activity() {
             KeymapService.instance?.reloadSettings()
             toast("Saved")
         })
+    }
+
+    private fun menuKeyText(k: String): String = when (k) {
+        "START" -> "Start"
+        "BACK" -> "Back / Select"
+        else -> "Home (Guide)"
+    }
+
+    private fun menuKeyDialog() {
+        val keys = listOf("GUIDE", "START", "BACK")
+        AlertDialog.Builder(this).setTitle("Menu key")
+            .setItems(keys.map { menuKeyText(it) }.toTypedArray()) { _, i ->
+                Store.menuKey = keys[i]
+                KeymapService.instance?.reloadSettings()
+                toast("Menu key: " + menuKeyText(keys[i]))
+                show()
+            }.show()
     }
 
     private fun hotkeyText(spec: String): String = spec.replace("HOME", "Home").replace("+", " + ")

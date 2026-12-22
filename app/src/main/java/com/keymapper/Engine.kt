@@ -47,6 +47,7 @@ class Engine(private val out: Output, private val ui: Ui) {
     private var mouseFirst = ""      // "" = single button, "HOME" = hold Home, else a button held first
     private var mouseSecond = "R3"
     private var pauseOnMenu = true
+    private var menuKey = "GUIDE"
 
     // current layout, looked up once
     private var lstick: Node? = null
@@ -91,6 +92,7 @@ class Engine(private val out: Output, private val ui: Ui) {
             mouseSecond = parts[0]
         }
         pauseOnMenu = Store.pauseOnMenu
+        menuKey = Store.menuKey
         state.mapperOn = Store.enabled
         if (!state.mapperOn) releaseTouches()
         refresh()
@@ -226,7 +228,7 @@ class Engine(private val out: Output, private val ui: Ui) {
         if (!state.mapperOn) return false
         if (isDown) down.add(name) else down.remove(name)
 
-        if (name == "GUIDE") {
+        if (name == menuKey) {
             if (isDown && !homeDown) {
                 homeDown = true
                 homeUsed = false
@@ -289,6 +291,10 @@ class Engine(private val out: Output, private val ui: Ui) {
                 }
                 return true
             }
+            if (name.startsWith("DPAD_")) {       // D-pad moves the cursor too
+                consumed.add(name)
+                return true
+            }
             return false
         }
 
@@ -337,7 +343,13 @@ class Engine(private val out: Output, private val ui: Ui) {
             // either stick moves the cursor (the one pushed furthest wins)
             val x = if (Math.abs(lx) > Math.abs(rx)) lx else rx
             val y = if (Math.abs(ly) > Math.abs(ry)) ly else ry
-            moveCursor(x, y)
+            var hx = 0.0
+            var hy = 0.0
+            if (down.contains("DPAD_LEFT")) hx -= 0.7
+            if (down.contains("DPAD_RIGHT")) hx += 0.7
+            if (down.contains("DPAD_UP")) hy -= 0.7
+            if (down.contains("DPAD_DOWN")) hy += 0.7
+            moveCursor(if (hx != 0.0) hx else x, if (hy != 0.0) hy else y)
             return
         }
         val l = lstick

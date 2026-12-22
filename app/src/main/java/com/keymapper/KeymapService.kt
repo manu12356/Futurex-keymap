@@ -38,7 +38,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
             KeyEvent.KEYCODE_BUTTON_SELECT -> "BACK"
             KeyEvent.KEYCODE_BUTTON_THUMBL -> "L3"
             KeyEvent.KEYCODE_BUTTON_THUMBR -> "R3"
-            KeyEvent.KEYCODE_BUTTON_MODE -> "GUIDE"
+            KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_HOME -> "GUIDE"
             KeyEvent.KEYCODE_DPAD_UP -> "DPAD_UP"
             KeyEvent.KEYCODE_DPAD_DOWN -> "DPAD_DOWN"
             KeyEvent.KEYCODE_DPAD_LEFT -> "DPAD_LEFT"
@@ -90,6 +90,8 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         editor = EditorOverlay(this) { p -> editorClosed(p) }
         ball = FloatingBall(this, this)
         ready = true
+        handler.removeCallbacks(watch)
+        handler.postDelayed(watch, 1500)
         reloadSettings()
         overlay?.changed()
     }
@@ -137,16 +139,16 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         if (!ready || editing || event == null) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == "com.android.systemui" || pkg == "android") return
+        if (pkg == "com.android.systemui" || pkg == "android") {
+            // the recent-apps screen: no game is in front any more
+            val cn = event.className?.toString()?.lowercase() ?: ""
+            if (cn.contains("recent")) hideForNoGame()
+            return
+        }
         if (pkg.contains("inputmethod") || pkg.contains("keyboard")) return
         // ball only over games and other apps: hide it on the home screen and inside this app
         if (pkg == packageName || launchers.contains(pkg)) {
-            if (fgAllowed) {
-                fgAllowed = false
-                engine.shutdown()           // let go of every touch; the controller works normally again
-                overlay?.changed()
-            }
-            updateBallVisible()
+            hideForNoGame()
             return
         }
         fgAllowed = true
@@ -161,6 +163,30 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         engine.setProfile(Store.load(pkg) ?: Profile.empty(pkg, curLabel))
     }
 
+    private fun hideForNoGame() {
+        if (fgAllowed) {
+            fgAllowed = false
+            engine.shutdown()           // let go of every touch; the controller works normally again
+            overlay?.changed()
+        }
+        updateBallVisible()
+    }
+
+    /** Safety net: if a game was swiped away from recents and no event arrived, notice it here. */
+    private val watch = object : Runnable {
+        override fun run() {
+            try {
+                if (ready && !editing && fgAllowed && !engine.state.capture) {
+                    val p = rootInActiveWindow?.packageName?.toString()
+                    if (p != null && launchers.contains(p)) hideForNoGame()
+                }
+            } catch (e: Exception) {
+            }
+            handler.postDelayed(this, 1500)
+        }
+    }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
     override fun onInterrupt() {}
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -171,9 +197,8 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
     // ------------------------------------------------------ controller
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (!ready || editing || !fgAllowed) return false
-        if ((event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_DPAD or InputDevice.SOURCE_JOYSTICK)) == 0) {
-            return false
-        }
+        val fromPad = (event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_DPAD or InputDevice.SOURCE_JOYSTICK)) != 0
+        if (!fromPad && event.keyCode != KeyEvent.KEYCODE_BUTTON_MODE) return false
         val name = buttonName(event.keyCode) ?: return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
             return engine.state.mapperOn   // swallow key repeats of buttons we may be using
@@ -226,6 +251,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
     override fun appName(): String = curLabel
 
     override fun onDestroy() {
+        handler.removeCallbacks(watch)
         if (ready) engine.shutdown()
         composer.releaseAll()
         ball?.hide()

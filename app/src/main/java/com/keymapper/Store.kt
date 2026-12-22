@@ -86,6 +86,11 @@ object Store {
         get() = prefs.getBoolean("pause_on_menu", true)
         set(v) = prefs.edit().putBoolean("pause_on_menu", v).apply()
 
+    /** Button that opens the layout menu / starts combos: GUIDE (Home), START or BACK. */
+    var menuKey: String
+        get() = prefs.getString("menu_key", "GUIDE") ?: "GUIDE"
+        set(v) = prefs.edit().putString("menu_key", v).apply()
+
     /** Show the ball everywhere, including the home screen. */
     var ballAlways: Boolean
         get() = prefs.getBoolean("ball_always", false)
