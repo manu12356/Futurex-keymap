@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.InputDevice
@@ -59,6 +60,21 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
     private var curPkg = "default"
     private var curLabel = "No game yet (open your game)"
     private var ready = false
+    private var fgAllowed = true     // false while the home screen or this app is in front
+
+    /** Home screen apps (launchers): the ball is hidden there. */
+    private val launchers: Set<String> by lazy {
+        try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun updateBallVisible() {
+        ball?.setVisible(Store.ball && fgAllowed && !editing)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -67,7 +83,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         goForeground()
         engine = Engine(this, uiProxy)
         overlay = OverlayManager(this, engine.state) { a, b, c, d ->
-            if (!editing) engine.onSticks(a, b, c, d)
+            if (!editing && fgAllowed) engine.onSticks(a, b, c, d)
         }
         editor = EditorOverlay(this) { p -> editorClosed(p) }
         ball = FloatingBall(this, this)
@@ -99,6 +115,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         if (!ready) return
         engine.applySettings()
         if (Store.ball) ball?.show() else ball?.hide()
+        updateBallVisible()
     }
 
     /** Re-read the current app's profile from disk (after import or delete). */
@@ -118,8 +135,20 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
         if (!ready || editing || event == null) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui" || pkg == "android") return
+        if (pkg == "com.android.systemui" || pkg == "android") return
         if (pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        // ball only over games and other apps: hide it on the home screen and inside this app
+        if (pkg == packageName || launchers.contains(pkg)) {
+            if (fgAllowed) {
+                fgAllowed = false
+                engine.shutdown()           // let go of every touch; the controller works normally again
+                overlay?.changed()
+            }
+            updateBallVisible()
+            return
+        }
+        fgAllowed = true
+        updateBallVisible()
         if (pkg == curPkg) return
         curPkg = pkg
         curLabel = try {
@@ -134,7 +163,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
 
     // ------------------------------------------------------ controller
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!ready || editing) return false
+        if (!ready || editing || !fgAllowed) return false
         if ((event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_DPAD or InputDevice.SOURCE_JOYSTICK)) == 0) {
             return false
         }
@@ -166,7 +195,7 @@ class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
 
     private fun editorClosed(p: Profile?) {
         editing = false
-        ball?.setVisible(true)
+        updateBallVisible()
         if (p != null) {
             Store.save(p)
             engine.setProfile(p)
