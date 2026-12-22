@@ -1,8 +1,9 @@
 package com.keymapper
 
 import android.accessibilityservice.AccessibilityService
-import android.os.Handler
-import android.os.Looper
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.InputDevice
@@ -11,10 +12,13 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 
 /**
- * Reads controller buttons (before the game sees them), turns them into
- * screen taps and swipes, and draws the overlay.
+ * The heart of the app. As an accessibility service it can
+ *  - read controller buttons before the game sees them (onKeyEvent),
+ *  - touch the screen for you (dispatchGesture, through TouchComposer),
+ *  - draw the floating ball, editor and cursor on top of any app,
+ *  - notice which app is in front and load that app's profile.
  */
-class KeymapService : AccessibilityService(), Output {
+class KeymapService : AccessibilityService(), Output, FloatingBall.Host {
 
     companion object {
         var instance: KeymapService? = null
@@ -41,29 +45,66 @@ class KeymapService : AccessibilityService(), Output {
         }
     }
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var engine: Engine? = null
-    private var overlay: OverlayManager? = null
     private val composer = TouchComposer(this) { screen() }
+    private val uiProxy = object : Ui {
+        override fun changed() {
+            overlay?.changed()
+        }
+    }
+    private lateinit var engine: Engine
+    private var overlay: OverlayManager? = null
+    private var ball: FloatingBall? = null
+    private var editor: EditorOverlay? = null
+    private var editing = false
+    private var curPkg = "default"
+    private var curLabel = "No game yet (open your game)"
+    private var ready = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Store.init(this)
-        overlay = OverlayManager(this) { lx, ly, rx, ry -> engine?.onSticks(lx, ly, rx, ry) }
-        reloadProfile()
+        goForeground()
+        engine = Engine(this, uiProxy)
+        overlay = OverlayManager(this, engine.state) { a, b, c, d ->
+            if (!editing) engine.onSticks(a, b, c, d)
+        }
+        editor = EditorOverlay(this) { p -> editorClosed(p) }
+        ball = FloatingBall(this, this)
+        ready = true
+        reloadSettings()
+        overlay?.changed()
     }
 
-    /** Called by the app whenever a profile changes or is switched. */
-    fun reloadProfile() {
-        val ov = overlay ?: return
-        val p = Store.load(Store.active())
-        val e = engine
-        if (e == null) {
-            engine = Engine(p, this, ov)
-        } else {
-            e.setProfile(p)
+    /** A low-priority notification keeps Android from stopping the service. */
+    private fun goForeground() {
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel("km", "Controller Keymapper", NotificationManager.IMPORTANCE_LOW)
+            )
+            val n = Notification.Builder(this, "km")
+                .setContentTitle("Controller Keymapper is running")
+                .setContentText("Tap the floating ball in your game to edit controls")
+                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .setOngoing(true)
+                .build()
+            startForeground(1, n)
+        } catch (e: Exception) {
         }
+    }
+
+    // ------------------------------------------------------ app interface
+    fun reloadSettings() {
+        if (!ready) return
+        engine.applySettings()
+        if (Store.ball) ball?.show() else ball?.hide()
+    }
+
+    /** Re-read the current app's profile from disk (after import or delete). */
+    fun reloadProfile() {
+        if (!ready || editing) return
+        engine.setProfile(Store.load(curPkg) ?: Profile.empty(curPkg, curLabel))
     }
 
     private fun screen(): Pair<Double, Double> {
@@ -72,53 +113,87 @@ class KeymapService : AccessibilityService(), Output {
         return Pair(dm.widthPixels.toDouble(), dm.heightPixels.toDouble())
     }
 
+    // ---------------------------------------------------- app switching
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!ready || editing || event == null) return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg == "android") return
+        if (pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+        if (pkg == curPkg) return
+        curPkg = pkg
+        curLabel = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+        engine.setProfile(Store.load(pkg) ?: Profile.empty(pkg, curLabel))
+    }
+
+    override fun onInterrupt() {}
+
+    // ------------------------------------------------------ controller
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val e = engine ?: return false
-        if (!Store.enabled()) return false
+        if (!ready || editing) return false
         if ((event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_DPAD or InputDevice.SOURCE_JOYSTICK)) == 0) {
             return false
         }
         val name = buttonName(event.keyCode) ?: return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
-            return e.isConsuming(name) || name == "GUIDE"
+            return engine.state.mapperOn   // swallow key repeats of buttons we may be using
         }
-        val isDown = event.action == KeyEvent.ACTION_DOWN
         val s = screen()
-        e.screenW = s.first
-        e.screenH = s.second
-        val used = e.onButton(name, isDown, SystemClock.uptimeMillis())
-        if (e.comboPending()) {
-            handler.postDelayed({ e.tick(SystemClock.uptimeMillis()) }, 560)
-        }
-        return used
+        engine.screenW = s.first
+        engine.screenH = s.second
+        return engine.onButton(name, event.action == KeyEvent.ACTION_DOWN, SystemClock.uptimeMillis())
     }
 
-    // ------------------------------------------------------------- Output
-    override fun tap(x: Double, y: Double, ms: Long) = composer.tap(x, y, ms)
-
-    override fun swipe(x1: Double, y1: Double, x2: Double, y2: Double, ms: Long) =
-        composer.swipe(x1, y1, x2, y2, ms)
-
+    // ---------------------------------------------------------- Output
     override fun touchDown(id: String, x: Double, y: Double) = composer.down(id, x, y)
     override fun touchMove(id: String, x: Double, y: Double) = composer.move(id, x, y)
     override fun touchUp(id: String) = composer.up(id)
+    override fun tap(x: Double, y: Double, ms: Long) = composer.tap(x, y, ms)
 
-    override fun global(what: String) {
-        performGlobalAction(
-            when (what) {
-                "home" -> GLOBAL_ACTION_HOME
-                "recents" -> GLOBAL_ACTION_RECENTS
-                else -> GLOBAL_ACTION_BACK
-            }
-        )
+    // ------------------------------------------------- floating ball host
+    override fun onEdit() {
+        if (editing) return
+        editing = true
+        engine.shutdown()
+        ball?.setVisible(false)
+        editor?.show(engine.profile.let { if (it.pkg == "default") Profile.empty(curPkg, curLabel) else it }, curLabel)
+        if (editor?.isOpen != true) editing = false
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
+    private fun editorClosed(p: Profile?) {
+        editing = false
+        ball?.setVisible(true)
+        if (p != null) {
+            Store.save(p)
+            engine.setProfile(p)
+        } else {
+            engine.setProfile(engine.profile)
+        }
+    }
+
+    override fun onNextLayout() = engine.nextLayout()
+    override fun onToggleMouse() = engine.toggleMouse()
+    override fun onToggleMapper() = engine.toggleMapper()
+
+    override fun onHide() {
+        Store.ball = false
+        ball?.hide()
+    }
+
+    override fun layoutName(): String = engine.state.layoutName
+    override fun mouseOn(): Boolean = engine.state.mouse
+    override fun mapperOn(): Boolean = engine.state.mapperOn
+    override fun appName(): String = curLabel
 
     override fun onDestroy() {
-        engine?.shutdown()
+        if (ready) engine.shutdown()
         composer.releaseAll()
+        ball?.hide()
+        editor?.hide()
         overlay?.destroy()
         instance = null
         super.onDestroy()
